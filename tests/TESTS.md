@@ -1080,6 +1080,58 @@ which needs no chmod).
 - `test_remove_fails_closed_when_the_tempfile_cannot_be_secured` — the
   same on the `-x` path, with the database left as it was.
 
+### `test_prefer_exact.zsh` — `ZSHZ_PREFER_EXACT_MATCHES`
+
+`ZSHZ_PREFER_EXACT_MATCHES=1` prefers paths whose ending matches the
+query (or final search term) literally at a `/` boundary over
+higher-ranking partial matches and non-exact common roots, while
+keeping `-l` unfiltered and placing exact matches ahead of partial
+matches in frecent completion.
+
+- `test_prefer_exact_off_by_default` — unset and `0` preserve default
+  frecency selection.
+- `test_prefer_exact_beats_higher_ranked_partial_match` — issue #49
+  scenario: `github.com/git` beats higher-ranked `github.com/shellcheck`
+  for query `git`.
+- `test_prefer_exact_beats_non_exact_common_root` — exact match wins
+  over a shared non-exact ancestor (`github.com`).
+- `test_prefer_exact_ignores_prefix_suffix_and_interior_components` —
+  `git-extra`, `mygit`, and `git/sub` are not treated as exact.
+- `test_prefer_exact_falls_back_when_no_exact_match` — normal frecency
+  selection applies when no candidate is an exact match.
+- `test_prefer_exact_multiple_exact_matches_honor_frecency_rank_and_time`
+  — multiple exact matches break ties by frecency, `-r`, and `-t`.
+- `test_prefer_exact_multiple_exact_matches_common_root_and_uncommon` —
+  common-root and `ZSHZ_UNCOMMON=1` rules apply within exact matches.
+- `test_prefer_exact_slash_query` — `github.com/git` requires an exact
+  trailing segment match.
+- `test_prefer_exact_multi_word_query` — multi-word queries prefer an
+  exact final term and also match literal spaces in directory names.
+- `test_prefer_exact_with_c_flag` — `-c` restricts exact matching to
+  subdirectories of `$PWD`.
+- `test_prefer_exact_with_trailing_slash` — works with and without a
+  trailing `/` in the query when `ZSHZ_TRAILING_SLASH=1`.
+- `test_prefer_exact_case_smart_and_ignore` — `ZSHZ_CASE=smart`
+  (lowercase query) and `ZSHZ_CASE=ignore` evaluate exactness
+  case-insensitively.
+- `test_prefer_exact_case_default_prefers_case_sensitivity_first` —
+  default `ZSHZ_CASE` keeps case-sensitive matches ahead of
+  case-insensitive exact matches, then prefers exact among
+  case-insensitive fallbacks.
+- `test_prefer_exact_list_keeps_all_matches` — `-l` continues listing
+  all matches.
+- `test_prefer_exact_completion_orders_exact_first` — frecent
+  `--complete` (including widget-collapsed `proj*git` and
+  case-insensitive mode) lists exact matches first, then partial
+  matches, each in rank order, and returns exit status 0 when only
+  exact matches exist.
+- `test_prefer_exact_glob_query_is_matched_literally` — wildcard queries
+  `foo*` and `foo?` do not treat glob matches as exact.
+- `test_prefer_exact_root_path` — query `/` prefers `/` over
+  higher-ranked subdirectories.
+- `test_prefer_exact_special_chars_in_path` — paths containing `[` and
+  `$` work for both `-e` and `--complete` without warnings.
+
 ### `test_resource.zsh` — re-sourcing safety and Tab binding
 
 When the plugin is sourced it captures the current Tab binding into
