@@ -68,6 +68,8 @@
 #     before beginning to age (default: 9000)
 #   ZSHZ_NO_RESOLVE_SYMLINKS -> '1' prevents symlink resolution
 #   ZSHZ_OWNER -> your username (if you want use Zsh-z while using sudo -s)
+#   ZSHZ_PREFER_EXACT_MATCHES -> if 1, prefer exact matches on the final path
+#     component over higher-ranking partial matches (default: 0)
 #   ZSHZ_TILDE -> if 1, display ~ in place of the full $HOME path in output
 #     (default: 0)
 #   ZSHZ_TRAILING_SLASH -> if 1, a query ending in / matches at the end of a
@@ -264,6 +266,7 @@ fi
 #   ZSHZ_LOCK_TIMEOUT
 #   ZSHZ_MAX_SCORE
 #   ZSHZ_OWNER
+#   ZSHZ_PREFER_EXACT_MATCHES
 #
 # Arguments:
 #   $* Command options and arguments
@@ -1142,6 +1145,7 @@ zshz() {
   #   ZSHZ
   #   ZSHZ_CASE
   #   ZSHZ_KEEP_DIRS
+  #   ZSHZ_PREFER_EXACT_MATCHES
   #   ZSHZ_TRAILING_SLASH
   #
   # Arguments:
@@ -1156,8 +1160,10 @@ zshz() {
     local fnd=$1 method=$2 format=$3
 
     local line dir path_field rank_field time_field rank dx
-    local -A matches imatches
+    local -A matches imatches exact_matches exact_imatches
     local best_match ibest_match hi_rank=-9999999999 ihi_rank=-9999999999
+    local exact_best_match exact_ibest_match
+    local exact_hi_rank=-9999999999 exact_ihi_rank=-9999999999
     local -i keep
 
     # Hoist loop-invariants. $fnd, $1, and $ZSHZ_TRAILING_SLASH don't
@@ -1172,6 +1178,37 @@ zshz() {
     [[ ${1:l} == $1 ]] && is_lowercase_query=1
     local -i trail=${ZSHZ_TRAILING_SLASH:-0}
     local now=$EPOCHSECONDS
+
+    local -i try_cs=1 try_ci=1
+    if [[ $ZSHZ_CASE == 'ignore' ]] || { [[ $ZSHZ_CASE == 'smart' ]] && (( is_lowercase_query )); }; then
+      try_cs=0
+    elif [[ $ZSHZ_CASE == 'smart' ]]; then
+      try_ci=0
+    fi
+
+    # Exact-match patterns are hoisted once per search and skipped for `-l'
+    # (which lists all matches regardless). Splitting on `[*[:space:]]' handles
+    # both multi-word queries (`z proj git') and the `*' form produced by the
+    # ZLE completion widget (`z proj*git').
+    local -i prefer_exact=0 exact_is_root=0
+    local exact_pat exact_pat_lower exact_last_pat exact_last_pat_lower
+    if (( ${ZSHZ_PREFER_EXACT_MATCHES:-0} )) && [[ $format != 'list' && -n $req ]]; then
+      local exact_req=$req
+      (( trail )) && [[ $exact_req != '/' ]] && exact_req=${exact_req%/}
+      if [[ $exact_req == '/' ]]; then
+        prefer_exact=1
+        exact_is_root=1
+      elif [[ -n $exact_req ]]; then
+        prefer_exact=1
+        exact_pat="/${exact_req#/}"
+        exact_pat_lower=${exact_pat:l}
+        local exact_last=${exact_req##*[*[:space:]]}
+        if [[ -n $exact_last && $exact_last != $exact_req && $exact_last != '/' ]]; then
+          exact_last_pat="/${exact_last#/}"
+          exact_last_pat_lower=${exact_last_pat:l}
+        fi
+      fi
+    fi
 
     # This flag is consumed by the ZSHZ_UNCOMMON trimming block, which must know
     # whether the match it is about to trim was found case-insensitively. Clear
@@ -1236,39 +1273,77 @@ zshz() {
       # syntax (rupa/z#246), and the workaround used to be a seven-char
       # escape pass on every line. Comparing the $rank scalar to the running
       # max sidesteps the subscript entirely.
-      if [[ $ZSHZ_CASE == 'smart' ]] && (( is_lowercase_query )) &&
-         [[ ${path_field_normalized:l} == ${~q_lower} ]]; then
-        imatches[$path_field]=$rank
-        if (( rank > ihi_rank )); then
-          ibest_match=$path_field
-          ihi_rank=$rank
+      if (( try_cs )) && [[ $path_field_normalized == ${~q} ]]; then
+        if (( prefer_exact )) &&
+           [[ ( $exact_is_root -eq 1 && $path_field == '/' ) ||
+              ( -n $exact_pat && $path_field == *"$exact_pat" ) ||
+              ( -n $exact_last_pat && $path_field == *"$exact_last_pat" ) ]]; then
+          exact_matches[$path_field]=$rank
+          if (( rank > exact_hi_rank )); then
+            exact_best_match=$path_field
+            exact_hi_rank=$rank
+          fi
+        else
+          matches[$path_field]=$rank
+          if (( rank > hi_rank )); then
+            best_match=$path_field
+            hi_rank=$rank
+          fi
         fi
-      elif [[ $ZSHZ_CASE != 'ignore' && $path_field_normalized == ${~q} ]]; then
-        matches[$path_field]=$rank
-        if (( rank > hi_rank )); then
-          best_match=$path_field
-          hi_rank=$rank
-        fi
-      elif [[ $ZSHZ_CASE != 'smart' && ${path_field_normalized:l} == ${~q_lower} ]]; then
-        imatches[$path_field]=$rank
-        if (( rank > ihi_rank )); then
-          ibest_match=$path_field
-          ihi_rank=$rank
+      elif (( try_ci )) && [[ ${path_field_normalized:l} == ${~q_lower} ]]; then
+        if (( prefer_exact )) &&
+           [[ ( $exact_is_root -eq 1 && $path_field == '/' ) ||
+              ( -n $exact_pat_lower && ${path_field:l} == *"$exact_pat_lower" ) ||
+              ( -n $exact_last_pat_lower && ${path_field:l} == *"$exact_last_pat_lower" ) ]]; then
+          exact_imatches[$path_field]=$rank
+          if (( rank > exact_ihi_rank )); then
+            exact_ibest_match=$path_field
+            exact_ihi_rank=$rank
+          fi
+        else
+          imatches[$path_field]=$rank
+          if (( rank > ihi_rank )); then
+            ibest_match=$path_field
+            ihi_rank=$rank
+          fi
         fi
       fi
     done
 
     # Return 1 when there are no matches
-    [[ -z $best_match && -z $ibest_match ]] && return 1
+    [[ -z $exact_best_match && -z $best_match &&
+       -z $exact_ibest_match && -z $ibest_match ]] && return 1
 
-    if [[ -n $best_match ]]; then
-      _zshz_output matches best_match $format
-    elif [[ -n $ibest_match ]]; then
+    if [[ -n $exact_best_match || -n $best_match ]]; then
+      if [[ $format == 'completion' ]]; then
+        if [[ -n $exact_best_match ]]; then
+          _zshz_output exact_matches exact_best_match $format
+        fi
+        if [[ -n $best_match ]]; then
+          _zshz_output matches best_match $format
+        fi
+      elif [[ -n $exact_best_match ]]; then
+        _zshz_output exact_matches exact_best_match $format
+      else
+        _zshz_output matches best_match $format
+      fi
+    else
       # The winning match is the case-insensitive one; tell the ZSHZ_UNCOMMON
       # trimmer to count case-insensitively. A case-sensitive winner (the branch
       # above) correctly leaves the flag at the 0 set at the top of the search.
       ZSHZ[CASE_INSENSITIVE]=1
-      _zshz_output imatches ibest_match $format
+      if [[ $format == 'completion' ]]; then
+        if [[ -n $exact_ibest_match ]]; then
+          _zshz_output exact_imatches exact_ibest_match $format
+        fi
+        if [[ -n $ibest_match ]]; then
+          _zshz_output imatches ibest_match $format
+        fi
+      elif [[ -n $exact_ibest_match ]]; then
+        _zshz_output exact_imatches exact_ibest_match $format
+      else
+        _zshz_output imatches ibest_match $format
+      fi
     fi
   }
 
